@@ -156,7 +156,7 @@ preflight() {
     [[ -e /etc/arch-release ]] || die "No se puede verificar un sistema basado en Arch (/etc/os-release faltante)."
   fi
 
-  if ! id -nG | tr ' ' '\n' | grep -qx wheel; then
+  if ! id -nG | tr ' ' '\n' | grep -qx wheel || true; then
     warn "El usuario '$(id -un)' no está en el grupo 'wheel' (sudo puede no funcionar)."
   fi
 
@@ -371,6 +371,7 @@ restore_identity() {
 }
 
 snapshot_nvram() {
+  (( DRY_RUN )) && return 0
   command -v efibootmgr >/dev/null 2>&1 || return 0
   NVRAM_BEFORE=$(efibootmgr 2>/dev/null | awk -F: '/^Boot[0-9A-Fa-f]{4}/{gsub(/\*/,""); print $1}' | sort || true)
 }
@@ -893,10 +894,14 @@ main_install() {
   fi
 
   # Confirmation
-  if (( ASSUME_YES == 0 && DRY_RUN == 0 )) && [[ -t 0 ]]; then
-    printf '%s' "Esto añadirá el repositorio de Omarchy e instalará el escritorio Omarchy en $DISTRO_NAME. ¿Continuar? [y/N] "
-    read -r ANSWER || ANSWER=n
-    [[ ${ANSWER,,} == y* || ${ANSWER,,} == si* ]] || die "Abortado."
+  if (( ASSUME_YES == 0 && DRY_RUN == 0 )); then
+    if [[ -t 0 ]]; then
+      printf '%s' "Esto añadirá el repositorio de Omarchy e instalará el escritorio Omarchy en $DISTRO_NAME. ¿Continuar? [y/N] "
+      read -r ANSWER || ANSWER=n
+      [[ ${ANSWER,,} == y* || ${ANSWER,,} == si* ]] || die "Abortado."
+    else
+      die "Ejecución sin tty requiere --yes o --dry-run"
+    fi
   fi
 
   info "Configurando repositorio de pacman…"
@@ -1052,7 +1057,7 @@ main_install() {
     if (( DRY_RUN )); then
       printf '%s[dry-run]%s se copiaría la entrada de sesión Omarchy a /usr/share/wayland-sessions\n' "$C_YELLOW" "$C_OFF"
     else
-      "${SUDO[@]}" cp -p /usr/share/omarchy/default/wayland-sessions/omarchy.desktop \
+      run_mut "${SUDO[@]}" cp -p /usr/share/omarchy/default/wayland-sessions/omarchy.desktop \
         /usr/share/wayland-sessions/omarchy.desktop && ok "Entrada de sesión instalada: Omarchy (Hyprland uwsm)"
     fi
   fi
@@ -1062,7 +1067,7 @@ main_install() {
     if (( DRY_RUN )); then
       printf '%s[dry-run]%s se reconstruiría initramfs con mkinitcpio -P\n' "$C_YELLOW" "$C_OFF"
     else
-      "${SUDO[@]}" /usr/bin/mkinitcpio -P || warn "mkinitcpio -P reportó problemas"
+      run_mut "${SUDO[@]}" /usr/bin/mkinitcpio -P || warn "mkinitcpio -P reportó problemas"
     fi
   fi
 
@@ -1188,16 +1193,14 @@ main_install() {
     elif (( DRY_RUN )); then
       printf '%s[dry-run]%s se añadiría el bloque de entorno de Omarchy a %s\n' "$C_YELLOW" "$C_OFF" "$bashrc"
     else
-      {
-        printf '\n%s\n' "$marker"
-        printf '[[ -r /usr/share/omarchy/default/bash/env-bootstrap ]] && source /usr/share/omarchy/default/bash/env-bootstrap\n'
-        # shellcheck disable=SC2016  # el bloque es datos: se expande en el shell del usuario
-        printf 'if [[ $- == *i* ]] && [[ -r "${OMARCHY_PATH:-/usr/share/omarchy}/default/bash/rc" ]]; then\n'
-        # shellcheck disable=SC2016
-        printf '  source "${OMARCHY_PATH:-/usr/share/omarchy}/default/bash/rc"\n'
-        printf 'fi\n'
-        printf '# <<< omarchy-cachyos <<<\n'
-      } >> "$bashrc"
+      run_mut bash -c "cat >> '$bashrc' <<'EOF'
+$marker
+[[ -r /usr/share/omarchy/default/bash/env-bootstrap ]] && source /usr/share/omarchy/default/bash/env-bootstrap
+if [[ \$- == *i* ]] && [[ -r "\${OMARCHY_PATH:-/usr/share/omarchy}/default/bash/rc" ]]; then
+  source "\${OMARCHY_PATH:-/usr/share/omarchy}/default/bash/rc"
+fi
+# <<< omarchy-cachyos <<<
+EOF"
       ok "Entorno de shell de Omarchy añadido a ~/.bashrc"
     fi
 
@@ -1332,7 +1335,7 @@ main_install() {
         fi
         # localedef sale con 1 en advertencias también; verificar el archivo en su lugar.
         "${SUDO[@]}" localedef -i es_ES -c -f UTF-8 -A /usr/share/locale/locale.alias es_ES.UTF-8 >/dev/null 2>&1 || true
-        localedef --list-archive | grep -qix 'es_es.utf8' || die "No se pudo generar es_ES.UTF-8."
+        localedef --list-archive | grep -qix 'es_es.utf8' || warn "No se pudo generar es_ES.UTF-8 (verifique /etc/locale.gen y ejecute locale-gen manualmente)"
       else
         "${SUDO[@]}" omarchy-locale-generate "$code" || die "omarchy-locale-generate falló para $code."
       fi
@@ -1470,7 +1473,7 @@ main_install() {
       printf '# Solo se ejecuta si: no hay display manager activo, es TTY1, y no hay DISPLAY/WAYLAND_DISPLAY\n'
       printf 'if [[ -z $DISPLAY && -z $WAYLAND_DISPLAY && $XDG_VTNR -eq 1 ]]; then\n'
       printf '  if ! systemctl is-active --quiet sddm 2>/dev/null; then\n'
-      printf '    exec uwsm start hyprland.desktop\n'
+      printf '    uwsm start hyprland.desktop || exec bash\n'
       printf '  fi\n'
       printf 'fi\n'
     } | "${SUDO[@]}" tee "$profile_d" >/dev/null || warn "No se pudo escribir fallback TTY"

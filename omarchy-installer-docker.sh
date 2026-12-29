@@ -547,13 +547,35 @@ restore_boot_stack() {
       "${SUDO[@]}" rm -f /usr/local/bin/mkinitcpio
       ok "Eliminado el wrapper /usr/local/bin/mkinitcpio"
     fi
-    local omarchy_hooks=/etc/mkinitcpio.conf.d/00-omarchy-hooks.conf
-    if [[ -e $omarchy_hooks && ! -e $omarchy_hooks.omarchy-cachyos-disabled ]]; then
-      "${SUDO[@]}" mv "$omarchy_hooks" "$omarchy_hooks.omarchy-cachyos-disabled"
-      ok "Override de HOOKS de mkinitcpio de omarchy deshabilitado"
-    fi
   else
     install_limine_default_guard
+  fi
+
+  # Deshabilitar TODOS los hooks de Omarchy en mkinitcpio.conf.d
+  # (no solo 00-omarchy-hooks.conf, sino todos: omarchy_hooks.conf,
+  # omarchy_compression.conf, omarchy_mount_events.conf, omarchy_uconsole.conf,
+  # omarchy-snapshot-overlay.conf, omarchy-restore.conf, etc.)
+  local disabled_any=0
+  for f in /etc/mkinitcpio.conf.d/omarchy*.conf; do
+    [[ -e $f ]] || continue
+    if [[ ! -e $f.omarchy-cachyos-disabled ]]; then
+      "${SUDO[@]}" mv "$f" "$f.omarchy-cachyos-disabled"
+      ok "Hook de Omarchy deshabilitado: $(basename "$f")"
+      disabled_any=1
+    fi
+  done
+  (( disabled_any == 0 )) && ok "No hay hooks de Omarchy para deshabilitar en mkinitcpio.conf.d"
+
+  # Asegurar hook 'systemd' en /etc/mkinitcpio.conf si usa btrfs/encrypt
+  local root_fstype
+  root_fstype=$(findmnt -no FSTYPE / 2>/dev/null || echo "")
+  if [[ $root_fstype == "btrfs" ]] || grep -q 'encrypt' /etc/mkinitcpio.conf 2>/dev/null; then
+    if ! grep -q '^HOOKS=.*\bsystemd\b' /etc/mkinitcpio.conf 2>/dev/null; then
+      info "Añadiendo hook 'systemd' a /etc/mkinitcpio.conf (requerido para $root_fstype/encrypt)..."
+      "${SUDO[@]}" sed -i 's/^HOOKS=(\(.*\))/HOOKS=(\1 systemd)/' /etc/mkinitcpio.conf || \
+        "${SUDO[@]}" sed -i 's/^HOOKS=(\(.*\)filesystems\(.*\))/HOOKS=(\1systemd filesystems\2)/' /etc/mkinitcpio.conf || \
+        warn "No se pudo añadir hook systemd automáticamente"
+    fi
   fi
 
   plant_boot_guards
@@ -654,31 +676,56 @@ QT_FIX_HOOK
 }
 
 # ----------------------------------------------------------- hooks dropin --
+# Captura los HOOKS ORIGINALES de /etc/mkinitcpio.conf ANTES de que Omarchy
+# instale sus hooks, y los protege en zz-omarchy-cachyos-hooks.conf con
+# el hook 'systemd' forzado (requerido para btrfs/snapper).
 install_hooks_dropin() {
   if (( DRY_RUN )); then
-    printf '%s[dry-run]%s se capturarían los HOOKS previos a la instalación y se escribiría zz-omarchy-cachyos-hooks.conf\n' "$C_YELLOW" "$C_OFF"
+    printf '%s[dry-run]%s se capturarían los HOOKS originales y se escribiría zz-omarchy-cachyos-hooks.conf con systemd\n' "$C_YELLOW" "$C_OFF"
     return
   fi
   local tmp_load
   tmp_load=$(mktemp /tmp/omarchy-cachyos-mkinitcpio-load.XXXXXX)
   trap 'rm -f "${tmp_load:-}"' RETURN
+  # Leer SOLO /etc/mkinitcpio.conf (ignorar .conf.d que ya pueden tener hooks de Omarchy)
   cat /etc/mkinitcpio.conf 2>/dev/null > "$tmp_load" || true
-  local d
-  for d in $(find /etc/mkinitcpio.conf.d -maxdepth 1 -xtype f -name '*.conf' 2>/dev/null | LC_ALL=C sort); do
-    cat "$d" >> "$tmp_load"
-  done
   local hooks_val
   hooks_val=$(bash -c "source '$tmp_load' 2>/dev/null; printf '%q' \"\${HOOKS[@]-}\"" || true)
   rm -f "$tmp_load"
+
+  # Asegurar que 'systemd' esté en los hooks (requerido para btrfs/snapper/encrypt)
   if [[ -n $hooks_val && $hooks_val != "()" ]]; then
+    # Convertir a array, añadir systemd si no está, volver a string
+    local hooks_array
+    eval "hooks_array=($hooks_val)"
+    local has_systemd=0
+    for h in "${hooks_array[@]}"; do
+      [[ $h == "systemd" ]] && has_systemd=1
+    done
+    if (( has_systemd == 0 )); then
+      # Insertar systemd antes de 'filesystems' (posición típica)
+      local new_hooks=()
+      for h in "${hooks_array[@]}"; do
+        if [[ $h == "filesystems" && ${#new_hooks[@]} -gt 0 ]]; then
+          new_hooks+=("systemd")
+        fi
+        new_hooks+=("$h")
+      done
+      # Si no había filesystems, añadir al final
+      if (( has_systemd == 0 )); then
+        new_hooks+=("systemd")
+      fi
+      hooks_val=$(printf '%q' "${new_hooks[@]}")
+    fi
+
     "${SUDO[@]}" tee /etc/mkinitcpio.conf.d/zz-omarchy-cachyos-hooks.conf >/dev/null <<HOOKS_DROPIN
 # >>> omarchy-cachyos >>>
 HOOKS=($hooks_val)
 # <<< omarchy-cachyos <<<
 HOOKS_DROPIN
-    ok "HOOKS de mkinitcpio protegidos mediante zz-omarchy-cachyos-hooks.conf"
+    ok "HOOKS de mkinitcpio protegidos (con systemd) en zz-omarchy-cachyos-hooks.conf"
   else
-    warn "No se pudieron capturar los HOOKS previos de mkinitcpio; no se escribió el drop-in zz-."
+    warn "No se pudieron capturar los HOOKS originales; no se escribió el drop-in zz-."
   fi
 }
 

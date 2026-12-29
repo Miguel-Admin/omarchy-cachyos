@@ -1373,22 +1373,86 @@ main_install() {
 
   configure_keyboard
 
+  # --------------------------------------------------- auto-start Hyprland -----
+  # Verificar instalación y configurar inicio automático de Omarchy (Hyprland uwsm)
+  setup_omarchy_autostart() {
+    info "Verificando instalación de Omarchy y configurando auto-inicio…"
+
+    # 1. Verificar que omarchy está instalado
+    if ! pacman -Qq omarchy >/dev/null 2>&1; then
+      warn "Omarchy no está instalado — saltando configuración de auto-inicio"
+      return 1
+    fi
+
+    # 2. Verificar que la sesión existe
+    if [[ ! -f /usr/share/wayland-sessions/omarchy.desktop ]]; then
+      warn "Sesión Omarchy no encontrada en /usr/share/wayland-sessions — saltando"
+      return 1
+    fi
+
+    # 3. Instalar y configurar SDDM (display manager) para inicio gráfico automático
+    if (( DRY_RUN )); then
+      printf '%s[dry-run]%s instalaría y configuraría SDDM para auto-login en Omarchy\n' "$C_YELLOW" "$C_OFF"
+      return 0
+    fi
+
+    if ! pacman -Qq sddm >/dev/null 2>&1; then
+      info "Instalando SDDM (display manager)…"
+      pacman_do -S --needed --noconfirm sddm || { warn "No se pudo instalar SDDM"; return 1; }
+    fi
+
+    # Configurar SDDM para auto-login con el usuario actual y sesión Omarchy
+    local sddm_conf="/etc/sddm.conf.d/omarchy-autologin.conf"
+    "${SUDO[@]}" mkdir -p "$(dirname "$sddm_conf")"
+    {
+      printf '[Autologin]\n'
+      printf 'User=%s\n' "$(id -un)"
+      printf 'Session=omarchy.desktop\n'
+      printf '\n[General]\n'
+      printf 'InputMethod=qtvirtualkeyboard\n'
+    } | "${SUDO[@]}" tee "$sddm_conf" >/dev/null || warn "No se pudo escribir configuración SDDM"
+
+    # Habilitar SDDM
+    run_mut "${SUDO[@]}" systemctl enable sddm || warn "No se pudo habilitar SDDM"
+
+    # 4. Fallback: auto-inicio desde TTY1 si no hay display manager o falla
+    # Esto permite que al arrancar en TTY1 se inicie Hyprland directamente
+    local profile_d="/etc/profile.d/omarchy-autostart.sh"
+    {
+      printf '# Auto-inicio de Omarchy Hyprland en TTY1\n'
+      printf '# Solo se ejecuta si: no hay display manager activo, es TTY1, y no hay DISPLAY/WAYLAND_DISPLAY\n'
+      printf 'if [[ -z $DISPLAY && -z $WAYLAND_DISPLAY && $XDG_VTNR -eq 1 ]]; then\n'
+      printf '  if ! systemctl is-active --quiet sddm 2>/dev/null; then\n'
+      printf '    exec uwsm start hyprland.desktop\n'
+      printf '  fi\n'
+      printf 'fi\n'
+    } | "${SUDO[@]}" tee "$profile_d" >/dev/null || warn "No se pudo escribir fallback TTY"
+
+    ok "Auto-inicio de Omarchy configurado:"
+    printf '  - SDDM: auto-login en sesión Omarchy (gráfico al encender)\n'
+    printf '  - Fallback TTY1: uwsm start hyprland.desktop si no hay SDDM\n'
+
+    return 0
+  }
+
+  setup_omarchy_autostart
+
   # ------------------------------------------------------------- summary -----
   cat <<SUMMARY
 
-${C_BOLD}Hecho.${C_OFF} Omarchy se ha instalado sobre $DISTRO_NAME.
+${C_BOLD}Hecho.${C_OFF} Omarchy se ha instalado sobre $DISTRO_NAME (experiencia completa: CachyOS base + Omarchy desktop).
 
 Próximos pasos:
-  1. Inicia el escritorio (desde una TTY, Ctrl+Alt+F3, inicia sesión, luego):
+  1. Al reiniciar, SDDM iniciará automáticamente con auto-login en Omarchy (Hyprland uwsm).
+     Si SDDM falla, desde TTY1 (Ctrl+Alt+F1) se iniciará Hyprland automáticamente.
+  2. Para iniciar manualmente ahora (sin reiniciar):
         uwsm start hyprland.desktop
-     o simplemente reinicia y elige una sesión Hyprland si tu gestor de
-     pantalla ofrece una (este script no lo cambió).
-  2. Actualiza todo en cualquier momento:
+  3. Actualiza todo en cualquier momento:
         omarchy update
-  3. Elige un tema:
+  4. Elige un tema:
         omarchy theme list
         omarchy theme set <nombre>
-  4. El idioma y el teclado siguen --language (por defecto: Español de España —
+  5. El idioma y el teclado siguen --language (por defecto: Español de España —
      interfaz es-MX, locale de sesión es_ES.UTF-8, teclado es). Vuelve a iniciar
      sesión para que se apliquen. Cambia después con:
         omarchy language <código>          (omarchy-language list)

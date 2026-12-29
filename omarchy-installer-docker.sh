@@ -166,7 +166,10 @@ preflight() {
 
   if (( DRY_RUN == 0 )); then
     info "Solicitando acceso sudo…"
-    sudo -v || die "sudo es requerido."
+    if ! sudo -n -v 2>/dev/null; then
+      warn "sudo no está disponible sin interacción (sin tty o sin NOPASSWD)."
+      warn "Algunas operaciones de sistema requerirán sudo manual."
+    fi
   fi
 }
 
@@ -222,7 +225,7 @@ detect_hardware() {
       hw_vm="$virt_output"
     fi
   fi
-  if timeout 2 bootctl status 2>/dev/null | grep -q "Secure Boot: enabled"; then
+  if command -v bootctl >/dev/null 2>&1 && timeout 2 bootctl status 2>/dev/null | grep -q "Secure Boot: enabled"; then
     hw_secure_boot="enabled"
   elif [[ -f /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c ]]; then
     hw_secure_boot="enabled"
@@ -249,11 +252,11 @@ save_hardware_profile() {
     printf '%s[dry-run]%s guardaría el perfil de hardware en %s\n' "$C_YELLOW" "$C_OFF" "$HARDWARE_TXT"
     return
   fi
-  "${SUDO[@]}" mkdir -p "$(dirname "$HARDWARE_TXT")"
+  "${SUDO[@]}" mkdir -p "$(dirname "$HARDWARE_TXT")" || warn "No se pudo crear $(dirname "$HARDWARE_TXT")"
 
   # Write to temp file first, then copy with sudo (avoids permission errors).
   local temp_file
-  temp_file=$(mktemp)
+  temp_file=$(mktemp 2>/dev/null) || die "No se pudo crear archivo temporal para el perfil de hardware"
   {
     echo "CPU: ${hw_cpu_vendor} ${hw_cpu_model} (${hw_cpu_threads} hilos)"
     echo "CPU flags: ${hw_cpu_flags}"
@@ -264,9 +267,9 @@ save_hardware_profile() {
     echo "Detectado: $(date -Is)"
   } > "$temp_file"
 
-  "${SUDO[@]}" cp "$temp_file" "$HARDWARE_TXT"
-  "${SUDO[@]}" chmod 644 "$HARDWARE_TXT"
-  rm -f "$temp_file"
+  "${SUDO[@]}" cp "$temp_file" "$HARDWARE_TXT" || warn "No se pudo copiar el perfil de hardware"
+  "${SUDO[@]}" chmod 644 "$HARDWARE_TXT" || true
+  rm -f "$temp_file" 2>/dev/null || true
 
   ok "Perfil de hardware guardado en $HARDWARE_TXT"
 }
@@ -400,8 +403,14 @@ build_pacman_private_cfg() {
   PACMAN_PRIVATE_CFG=$(mktemp /tmp/omarchy-cachyos-pacman.XXXXXX)
   trap '[[ -n "${PACMAN_HOOK_DIR:-}" ]] && rm -rf "$PACMAN_HOOK_DIR"; [[ -n "${PACMAN_PRIVATE_CFG:-}" ]] && rm -f "$PACMAN_PRIVATE_CFG"' EXIT
   {
-    echo "[Options]"
-    echo "Include = /etc/pacman.conf"
+    # Copiamos el contenido completo de /etc/pacman.conf en lugar de usar
+    # Include, para que HookDir quede en su propia sección [options] al final
+    # y no quede atrapado dentro de la última sección de pacman.conf (p. ej.
+    # [omarchy]) cuando ese archivo no termine en newline.
+    cat /etc/pacman.conf
+    # Asegurar newline al final antes de agregar nuestra sección.
+    echo
+    echo "[options]"
     echo "HookDir = $PACMAN_HOOK_DIR"
   } > "$PACMAN_PRIVATE_CFG"
   export OMARCHY_ALLOW_DIRECT_PACMAN=1
@@ -895,13 +904,13 @@ main_install() {
   if (( DRY_RUN == 0 )); then
     if ! grep -q '^\[omarchy\]' /etc/pacman.conf; then
       [[ -e /etc/pacman.conf.omarchy-cachyos.bak ]] || \
-        run_mut "${SUDO[@]}" cp -p /etc/pacman.conf /etc/pacman.conf.omarchy-cachyos.bak
+        run_mut "${SUDO[@]}" cp -p /etc/pacman.conf /etc/pacman.conf.omarchy-cachyos.bak || warn "No se pudo hacer copia de seguridad de /etc/pacman.conf"
       if [[ -n $(tail -c1 /etc/pacman.conf) ]]; then
-        run_mut "${SUDO[@]}" sh -c 'echo >> /etc/pacman.conf'
+        run_mut "${SUDO[@]}" sh -c 'echo >> /etc/pacman.conf' || warn "No se pudo añadir newline a /etc/pacman.conf"
       fi
       # $arch se mantiene literal (pacman lo expande); REPO_URL está en lista blanca.
       # shellcheck disable=SC2016
-      printf '\n[omarchy]\nServer = %s/$arch\n' "$REPO_URL" | "${SUDO[@]}" tee -a /etc/pacman.conf >/dev/null
+      printf '\n[omarchy]\nServer = %s/$arch\n' "$REPO_URL" | "${SUDO[@]}" tee -a /etc/pacman.conf >/dev/null || warn "No se pudo añadir [omarchy] a /etc/pacman.conf"
       ok "Repositorio [omarchy] añadido a /etc/pacman.conf"
     else
       ok "El repositorio [omarchy] ya está presente en /etc/pacman.conf"
@@ -982,7 +991,7 @@ main_install() {
       if (( DRY_RUN )); then
         printf '%s[dry-run]%s se instalarían los paquetes extra de %s que existan en los repositorios configurados (filtrados en tiempo de ejecución)\n' "$C_YELLOW" "$C_OFF" "$pkg_list"
       else
-        mapfile -t available < <(pacman -Sl | awk '{print $2}' | sort -u)
+        mapfile -t available < <(pacman -Sl 2>/dev/null | awk '{print $2}' | sort -u) || true
         declare -A available_set=()
         for p in "${available[@]}"; do available_set[$p]=1; done
 
@@ -1232,11 +1241,17 @@ main_install() {
     deploy_user_config
     # Pre-seed tema headless si falta (antes de provision-user).
     if [[ ! -f ~/.local/state/omarchy/current/theme.name ]]; then
-      OMARCHY_PATH=/usr/share/omarchy OMARCHY_THEME_HEADLESS=1 omarchy-theme-set "$(OMARCHY_PATH=/usr/share/omarchy omarchy-theme-default)" 2>/dev/null || warn "El pre-seed de tema headless falló (no fatal)"
+      if (( DRY_RUN )); then
+        printf '%s[dry-run]%s se pre-seedearía el tema headless\n' "$C_YELLOW" "$C_OFF"
+      else
+        OMARCHY_PATH=/usr/share/omarchy OMARCHY_THEME_HEADLESS=1 omarchy-theme-set "$(OMARCHY_PATH=/usr/share/omarchy omarchy-theme-default)" 2>/dev/null || warn "El pre-seed de tema headless falló (no fatal)"
+      fi
     fi
     # Forzar provision-user para ejecutar migraciones y establecer valores por defecto.
     if command -v omarchy-provision-user >/dev/null 2>&1; then
-      if omarchy-provision-user --force; then
+      if (( DRY_RUN )); then
+        printf '%s[dry-run]%s se ejecutaría omarchy-provision-user --force\n' "$C_YELLOW" "$C_OFF"
+      elif omarchy-provision-user --force; then
         ok "omarchy-provision-user --force completado"
       else
         warn "omarchy-provision-user --force reportó problemas (no fatal)"
@@ -1307,13 +1322,13 @@ main_install() {
     else
       if [[ $code == "es" ]]; then
         # es_ES no es un código del registro de Omarchy, así que se genera directamente.
-        "${SUDO[@]}" sed -i -E 's/^#(es_ES(\.UTF-8)?) UTF-8$/es_ES.UTF-8 UTF-8/' /etc/locale.gen
+        "${SUDO[@]}" sed -i -E 's/^#(es_ES(\.UTF-8)?) UTF-8$/es_ES.UTF-8 UTF-8/' /etc/locale.gen || warn "No se pudo editar /etc/locale.gen"
         if ! grep -q '^es_ES.UTF-8 UTF-8' /etc/locale.gen; then
           # Mantener la última línea del archivo intacta si no tiene salto de línea final.
           if [[ -s /etc/locale.gen && -n $(tail -c1 /etc/locale.gen) ]]; then
-            "${SUDO[@]}" sh -c 'echo >> /etc/locale.gen'
+            "${SUDO[@]}" sh -c 'echo >> /etc/locale.gen' || warn "No se pudo añadir newline a /etc/locale.gen"
           fi
-          printf 'es_ES.UTF-8 UTF-8\n' | "${SUDO[@]}" tee -a /etc/locale.gen >/dev/null
+          printf 'es_ES.UTF-8 UTF-8\n' | "${SUDO[@]}" tee -a /etc/locale.gen >/dev/null || true
         fi
         # localedef sale con 1 en advertencias también; verificar el archivo en su lugar.
         "${SUDO[@]}" localedef -i es_ES -c -f UTF-8 -A /usr/share/locale/locale.alias es_ES.UTF-8 >/dev/null 2>&1 || true
@@ -1355,7 +1370,7 @@ main_install() {
     else
       "${SUDO[@]}" mkdir -p /etc/omarchy
       if [[ ! -e /etc/omarchy/language ]]; then
-        printf '%s\n' "$ui_code" | "${SUDO[@]}" tee /etc/omarchy/language >/dev/null
+        printf '%s\n' "$ui_code" | "${SUDO[@]}" tee /etc/omarchy/language >/dev/null || true
       fi
     fi
 
@@ -1386,18 +1401,18 @@ main_install() {
     fi
 
     if [[ -e /etc/vconsole.conf && ! -e /etc/vconsole.conf.omarchy-cachyos.bak ]]; then
-      "${SUDO[@]}" cp -p /etc/vconsole.conf /etc/vconsole.conf.omarchy-cachyos.bak
+      "${SUDO[@]}" cp -p /etc/vconsole.conf /etc/vconsole.conf.omarchy-cachyos.bak || warn "No se pudo hacer copia de seguridad de /etc/vconsole.conf"
     fi
     # Mantener la última línea del archivo intacta si no tiene salto de línea final.
     if [[ -s /etc/vconsole.conf && -n $(tail -c1 /etc/vconsole.conf) ]]; then
-      "${SUDO[@]}" sh -c 'echo >> /etc/vconsole.conf'
+      "${SUDO[@]}" sh -c 'echo >> /etc/vconsole.conf' || warn "No se pudo añadir newline a /etc/vconsole.conf"
     fi
     for line in KEYMAP=es XKBLAYOUT=es XKBMODEL=pc105; do
       key="${line%%=*}"
       if grep -q "^${key}=" /etc/vconsole.conf 2>/dev/null; then
-        "${SUDO[@]}" sed -i "s/^${key}=.*/${line}/" /etc/vconsole.conf
+        "${SUDO[@]}" sed -i "s/^${key}=.*/${line}/" /etc/vconsole.conf || warn "No se pudo editar /etc/vconsole.conf"
       else
-        printf '%s\n' "$line" | "${SUDO[@]}" tee -a /etc/vconsole.conf >/dev/null
+        printf '%s\n' "$line" | "${SUDO[@]}" tee -a /etc/vconsole.conf >/dev/null || true
       fi
     done
     ok "Teclado configurado a español (es) — se aplica en el siguiente arranque/inicio de sesión"
@@ -1463,7 +1478,7 @@ docker_install() {
   pacman_do -S --needed --noconfirm docker docker-compose docker-buildx || warn "La instalación de Docker falló"
   ok "Docker instalado"
 
-  run_mut "${SUDO[@]}" systemctl enable --now docker.socket
+  run_mut "${SUDO[@]}" systemctl enable --now docker.socket || warn "No se pudo habilitar docker.socket"
 
   if [[ -w /var/run/docker.sock ]]; then
     ok "Socket de Docker accesible para el usuario actual"
@@ -1531,7 +1546,7 @@ docker_logs() {
     printf '%s[dry-run]%s mostraría los logs del contenedor %s\n' "$C_YELLOW" "$C_OFF" "$container"
     return
   fi
-  docker logs -f "$container"
+  docker logs -f "$container" || warn "No se pudieron obtener los logs de $container"
 }
 
 docker_prune() {
@@ -1544,7 +1559,7 @@ docker_prune() {
     return
   fi
   info "Purgando recursos de Docker…"
-  docker system prune --all --volumes --yes
+  docker system prune --all --volumes --yes || warn "No se pudieron purgar los recursos de Docker"
   ok "Docker purgado"
 }
 

@@ -48,6 +48,53 @@ It is **idempotent**: safe to run again after a failure or to update later.
 Because of that, this is a best-effort community layer, not the supported
 Omarchy install. Omarchy upstream is at <https://github.com/omacom/omarchy>.
 
+## Companion Manager Script
+
+The repository also includes `omarchy-cachyos-manager.sh`, a companion script
+that provides an interactive TUI menu and CLI subcommands for managing Docker,
+containers, and OpenCode. It also includes an automatic hardware resource
+manager that inspects your PC at startup and adapts settings safely.
+
+### Features
+
+- **Hardware resource manager**: Automatically detects CPU, RAM, GPU, storage,
+  battery, and system type (VM, laptop, Secure Boot) at startup. Saves a
+  hardware profile to `/var/lib/omarchy-cachyos/hardware-profile.txt` (and
+  `.json` if `jq` is available).
+- **Safe automatic adaptations**: Installs CPU microcode (Intel/AMD), GPU
+  userspace drivers (Intel/AMD), enables `fstrim.timer` for SSDs, and manages
+  power profiles (TLP vs power-profiles-daemon) based on detected hardware.
+- **Docker management**: Install Docker and related tools, manage containers
+  (start/stop/restart/logs), prune unused resources, install Portainer web UI,
+  and quick-install database containers (MySQL, PostgreSQL, Redis, MongoDB).
+- **OpenCode management**: Install, update, remove, authenticate, and configure
+  OpenCode. Set OpenCode as the default Omarchy agent.
+- **Interactive TUI menu**: Uses `gum` for a beautiful terminal UI when
+  available, with numbered bash menu fallback.
+- **CLI subcommands**: All features available as non-interactive CLI commands
+  for automation and scripting.
+
+### Usage
+
+```bash
+# Interactive menu
+./omarchy-cachyos-manager.sh
+
+# CLI commands
+./omarchy-cachyos-manager.sh status          # Show system status
+./omarchy-cachyos-manager.sh hardware        # Show hardware profile
+./omarchy-cachyos-manager.sh docker-install  # Install Docker
+./omarchy-cachyos-manager.sh docker-start mycontainer
+./omarchy-cachyos-manager.sh opencode-install
+./omarchy-cachyos-manager.sh --dry-run status
+```
+
+### Requirements
+
+- Works on Arch-based systems (CachyOS, Omarchy, etc.)
+- Requires `sudo` for privileged operations
+- Optional: `gum` for TUI, `jq` for JSON profiles, `docker` for container management
+
 ## Install
 
 ```bash

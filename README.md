@@ -1,258 +1,169 @@
 # omarchy-cachyos
 
-**Unofficial** script to bring the [Omarchy](https://omarchy.org) desktop
-(Hyprland + Quickshell + Omarchy's packages and configs) to
-[CachyOS](https://cachyos.org) — or any other Arch-based system.
+Scripts no oficiales para instalar y gestionar Omarchy en CachyOS/Arch.
 
-Omarchy is officially installed from its own ISO only. This script *layers*
-the same Omarchy experience on top of an existing installation:
+## Scripts incluidos
 
-1. Adds Omarchy's package repository (`pkgs.omarchy.org`) to `/etc/pacman.conf`
-   (backing the file up first).
-2. Imports and locally trusts Omarchy's package signing keys (embedded in the
-   script, public keys only).
-3. Plants no-op overrides for the pacman hooks that would deploy Limine to the
-   ESP/NVRAM or take over initramfs builds (see below), so installing Omarchy
-   **cannot change what your machine boots**.
-4. Installs the `omarchy` meta-package (Hyprland, Quickshell, uwsm, themes,
-   `omarchy-settings`, the `omarchy` CLI, …) plus `xdg-user-dirs` (needed by
-   first-run provisioning). With `--full`, also the rest of Omarchy's base
-   package list (docker, dev tools, etc.).
-5. Restores the stock Arch mkinitcpio pacman hook, removes Limine's
-   interactive `mkinitcpio` wrapper and disables Omarchy's mkinitcpio `HOOKS`
-   override, so your kernels keep building their own initramfs.
-6. Enables the Omarchy system services it ships (NetworkManager, Avahi, CUPS,
-   systemd-oomd, …) when present, and configures the lock-screen PAM service
-   (`omarchy-apply-lock`, needed for Super+L to authenticate).
-7. Deploys Omarchy's shipped user configs into `~/.config` (existing files are
-   kept, unless `--force-config`), appends a guarded Omarchy block to
-   `~/.bashrc`, and marks Omarchy's migrations applied (a fresh Omarchy user
-   starts from the final state; `--run-migrations` runs them for real).
+### 1. `omarchy-installer.sh`
+Instalación de Omarchy + Administrador del Sistema + OpenCode
 
-It is **idempotent**: safe to run again after a failure or to update later.
+- Instalación completa de Omarchy (Hyprland, Quickshell, temas, configs)
+- Administrador de recursos de hardware automático
+- Gestión de OpenCode (instalar, actualizar, autenticar, configurar)
+- Detección y adaptación automática al hardware
+- Protección del arranque (no modifica bootloader ni orden de arranque)
+- Interfaz en español por defecto
 
-## What it does NOT touch
+**Sin Docker** - Para Docker usa `omarchy-installer-docker.sh`
 
-- **Kernel** — your CachyOS kernel stays. (`linux-omarchy` is not installed,
-  and Omarchy's initramfs `HOOKS` override is disabled.)
-- **Bootloader & boot order** — `omarchy` hard-depends on `omarchy-boot` →
-  `limine` + `limine-mkinitcpio-hook`, whose pacman hooks *would* deploy
-  Limine to the ESP and register it in NVRAM. This script disables those hooks
-  (same-name overrides in `/etc/pacman.d/hooks`, which take precedence),
-  removes Limine's `mkinitcpio` wrapper, and checks NVRAM afterwards —
-  warning (never auto-deleting) if a Limine entry ever shows up. Your
-  GRUB/systemd-boot/CachyOS boot setup stays in charge.
-- **Display manager** — nothing is enabled or replaced. Start the desktop
-  yourself (see below).
+### 2. `omarchy-installer-docker.sh`
+Instalación de Omarchy + Administrador del Sistema + OpenCode + Docker
 
-Because of that, this is a best-effort community layer, not the supported
-Omarchy install. Omarchy upstream is at <https://github.com/omacom/omarchy>.
+- Todo lo incluido en `omarchy-installer.sh`
+- Gestión completa de Docker y contenedores
+- Instalación de Portainer (interfaz web para Docker)
+- Comandos CLI para gestionar contenedores
+- Soporte para lazydocker (TUI de Docker)
 
-## System Manager Script
+## Instalación rápida
 
-The repository also includes `omarchy-system-manager.sh`, a system manager script
-that provides an interactive TUI menu and CLI subcommands for managing Docker,
-containers, and OpenCode. It also includes an automatic hardware resource
-manager that inspects your PC at startup and adapts settings safely.
-
-### Features
-
-- **Hardware resource manager**: Automatically detects CPU, RAM, GPU, storage,
-  battery, and system type (VM, laptop, Secure Boot) at startup. Saves a
-  hardware profile to `/var/lib/omarchy-cachyos/hardware-profile.txt` (and
-  `.json` if `jq` is available).
-- **Safe automatic adaptations**: Installs CPU microcode (Intel/AMD), GPU
-  userspace drivers (Intel/AMD), enables `fstrim.timer` for SSDs, and manages
-  power profiles (TLP vs power-profiles-daemon) based on detected hardware.
-- **Docker management**: Install Docker and related tools, manage containers
-  (start/stop/restart/logs), prune unused resources, install Portainer web UI,
-  and quick-install database containers (MySQL, PostgreSQL, Redis, MongoDB).
-- **OpenCode management**: Install, update, remove, authenticate, and configure
-  OpenCode. Set OpenCode as the default Omarchy agent.
-- **Interactive TUI menu**: Uses `gum` for a beautiful terminal UI when
-  available, with numbered bash menu fallback.
-- **CLI subcommands**: All features available as non-interactive CLI commands
-  for automation and scripting.
-
-### Usage
-
+### Opción 1: Instalador básico (sin Docker)
 ```bash
-# Interactive menu
-./omarchy-system-manager.sh
-
-# CLI commands
-./omarchy-system-manager.sh status          # Show system status
-./omarchy-system-manager.sh hardware        # Show hardware profile
-./omarchy-system-manager.sh docker-install  # Install Docker
-./omarchy-system-manager.sh docker-start mycontainer
-./omarchy-system-manager.sh opencode-install
-./omarchy-system-manager.sh --dry-run status
+curl -fsSL https://raw.githubusercontent.com/Miguel-Admin/omarchy-cachyos/main/omarchy-installer.sh | bash
 ```
 
-### Requirements
-
-- Works on Arch-based systems (CachyOS, Omarchy, etc.)
-- Requires `sudo` for privileged operations
-- Optional: `gum` for TUI, `jq` for JSON profiles, `docker` for container management
-
-## Install
-
+### Opción 2: Instalador con Docker
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Miguel-Admin/omarchy-cachyos/main/omarchy-cachyos.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Miguel-Admin/omarchy-cachyos/main/omarchy-installer-docker.sh | bash
 ```
 
-…or clone and run:
-
+### Opción 3: Clonar y ejecutar
 ```bash
 git clone https://github.com/Miguel-Admin/omarchy-cachyos.git
 cd omarchy-cachyos
-./omarchy-cachyos.sh            # add --dry-run first if you like
+./omarchy-installer.sh          # o ./omarchy-installer-docker.sh
 ```
 
-### Options
+## Uso
 
-| Flag | Effect |
-| --- | --- |
-| `--channel <stable\|rc\|edge>` | Omarchy package channel (default: `stable`) |
-| `--language <code\|none>` | Desktop language (default: `es`, Español de España) |
-| `--full` | Also install Omarchy's full base package list |
-| `--force-config` | Replace existing `~/.config` entries (backing them up) |
-| `--no-config` | Skip deploying user configs |
-| `--run-migrations` | Run Omarchy's user migrations for real (default: mark them applied) |
-| `--yes` | Skip the confirmation prompt |
-| `--dry-run` | Print what would happen, change nothing |
-
-> `--full` installs the ISO's *replacement* selection: it can swap conflicting
-> packages you already have (e.g. `libreoffice-still` → `libreoffice-fresh`)
-> and upgrade same-named packages from Omarchy's repo.
-
-## Language & keyboard (default: Español de España)
-
-By default the script configures Spanish (Spain) the same way Omarchy's own
-Setup does:
-
-- **Interface**: `es-MX` — Omarchy ships a single Spanish UI translation;
-  there is no separate `es-ES` string set.
-- **Session locale**: `es_ES.UTF-8` (Spain's number/date formats), generated
-  into the locale archive and exported to the session via
-  `~/.config/uwsm/env.d/50-omarchy-language`.
-- **Keyboard**: `KEYMAP=es`, `XKBLAYOUT=es`, `XKBMODEL=pc105` in
-  `/etc/vconsole.conf` (backed up first) — the lines Hyprland and the login
-  screen read.
-
-The system locale (`/etc/locale.conf`) is left untouched, per Omarchy's
-design: the desktop language applies per user. If you already picked a
-language, the script never overrides it (the keyboard is still (re)paired on
-every run, so partial failures get repaired). Any other Omarchy language works
-via `--language <code>` (see `omarchy-language list`); `--language none` skips
-this entirely. Re-login after installing for it to apply.
-
-## After installing
-
-Start the desktop from a TTY (Ctrl+Alt+F3, log in):
-
+### Instalación interactiva
 ```bash
-uwsm start hyprland.desktop
+./omarchy-installer.sh
 ```
 
-Then, at any time:
-
+### Comandos CLI
 ```bash
-omarchy update            # update Omarchy + system packages
-omarchy theme list        # browse themes
-omarchy theme set <name>  # apply one
+# Estado del sistema
+./omarchy-installer.sh status
+
+# Perfil de hardware
+./omarchy-installer.sh hardware
+
+# OpenCode
+./omarchy-installer.sh opencode-install
+./omarchy-installer.sh opencode-auth
+./omarchy-installer.sh opencode-launch
+
+# Docker (solo en omarchy-installer-docker.sh)
+./omarchy-installer-docker.sh docker-install
+./omarchy-installer-docker.sh docker-start mi-contenedor
+./omarchy-installer-docker.sh docker-logs mi-contenedor
+./omarchy-installer-docker.sh docker-tui
 ```
 
-If Hyprland refuses to start because of a version mismatch between CachyOS's
-Hyprland and the one Omarchy's configs expect, force Omarchy's build:
-
+### Opciones de instalación
 ```bash
-sudo pacman -S hyprland   # picks the newer of the two repos automatically
+./omarchy-installer.sh --dry-run          # Simular instalación
+./omarchy-installer.sh --language es      # Español (por defecto)
+./omarchy-installer.sh --language en      # Inglés
+./omarchy-installer.sh --full             # Lista completa de paquetes
+./omarchy-installer.sh --help             # Mostrar ayuda
 ```
 
-If the first-login provisioning didn't complete (minimal CachyOS installs
-lack some optional tools), recover with:
+## Características
 
+### Administrador de recursos de hardware
+- Detección automática de CPU, RAM, GPU, almacenamiento, batería
+- Adaptaciones seguras automáticas:
+  - Microcódigo de CPU (Intel/AMD)
+  - Drivers de GPU (Intel/AMD)
+  - fstrim.timer para SSDs
+  - Perfiles de energía (TLP vs power-profiles-daemon)
+- Perfil de hardware guardado en `/var/lib/omarchy-cachyos/hardware-profile.txt`
+
+### Protección del arranque
+- No modifica el kernel ni el gestor de arranque
+- Desactiva hooks de Limine que podrían cambiar el arranque
+- Protege la identidad del sistema (/etc/os-release, etc.)
+- Restauración automática después de actualizaciones
+
+### OpenCode
+- Instalación desde repositorio de Omarchy
+- Autenticación y configuración
+- Establecer como agente por defecto
+- Listed de instalaciones múltiples
+
+### Docker (solo en omarchy-installer-docker.sh)
+- Instalación de Docker, docker-compose, docker-buildx
+- Gestión de contenedores (start, stop, restart, logs)
+- Portainer (interfaz web)
+- lazydocker (TUI)
+- Detección de conflictos con Podman
+- Soporte para GPUs NVIDIA
+
+## Requisitos
+
+- Sistema basado en Arch Linux (CachyOS, Omarchy, etc.)
+- Usuario con sudo
+- Arquitectura x86_64
+- Acceso a internet
+
+## Notas importantes
+
+- **Omarchy oficial** se instala solo desde su ISO: https://omarchy.org
+- Estos scripts son **no oficiales** y son una capa sobre CachyOS
+- **Idempotentes**: seguros para ejecutar múltiples veces
+- **No tocan** el kernel, bootloader ni orden de arranque
+- El idioma por defecto es español (España)
+
+## Solución de problemas
+
+### El script no se ejecuta
 ```bash
-omarchy-provision-user --force
+chmod +x omarchy-installer.sh
+./omarchy-installer.sh
 ```
 
-## Keeping it updated
-
-- Update with **`omarchy update`**. Omarchy installs a pacman guard hook that
-  blocks direct `sudo pacman -Syu` (bypass: `OMARCHY_ALLOW_DIRECT_PACMAN=1`).
-- The boot-safe hook overrides live in `/etc/pacman.d/hooks` and survive
-  package upgrades, but package updates can also drop `.pacnew` files or
-  restore Limine's wrapper. **Re-run this script after major updates** — it is
-  idempotent and re-asserts the boot-safe setup.
-- Services enabled by the script: NetworkManager, Avahi, CUPS (socket),
-  systemd-oomd (kills runaway scopes under memory pressure), Docker socket
-  (if installed), `linux-modules-cleanup`. `power-profiles-daemon` is skipped
-  when TLP is active; `systemd-resolved` is only enabled when already in use.
-
-## Removing the layer
-
+### Error de permisos
 ```bash
-# packages (add the ones this install actually pulled in)
-sudo pacman -Rns omarchy omarchy-settings omarchy-keyring \
-    omarchy-boot limine limine-mkinitcpio-hook limine-snapper-sync snapper
-
-# boot-safe overrides and leftovers
-sudo rm -f /etc/pacman.d/hooks/80-limine-efi-deploy.hook \
-           /etc/pacman.d/hooks/90-omarchy-boot-splash.hook \
-           /etc/pacman.d/hooks/91-omarchy-initcpio-rebuild.hook \
-           /etc/pacman.d/hooks/99-omarchy-limine.hook \
-           /usr/local/bin/mkinitcpio
-sudo mv /etc/mkinitcpio.conf.d/00-omarchy-hooks.conf.omarchy-cachyos-disabled \
-        /etc/mkinitcpio.conf.d/00-omarchy-hooks.conf   # if it was disabled
-sudo rm -f /etc/pacman.d/hooks/90-mkinitcpio-install.hook  # restore stock hook
-
-# repo + keys
-sudo nano /etc/pacman.conf        # delete the [omarchy] section
-sudo pacman-key --delete-key 40DFB630FF42BCFFB047046CF0134EE680CAC571
-sudo pacman-key --delete-key 0C370F6E842C95CE724A651F8421F6BC798B6132
-
-# if a Limine NVRAM entry ever appeared (the script warns about it):
-sudo efibootmgr                   # find the Limine Boot#### number
-sudo efibootmgr -b XXXX -B
+# El script usa sudo internamente, asegúrate de que tu usuario esté en el grupo wheel
+sudo usermod -aG wheel $USER
+# Reinicia sesión después
 ```
 
-Backups kept by the script: `/etc/pacman.conf.omarchy-cachyos.bak`,
-`/etc/vconsole.conf.omarchy-cachyos.bak`.
+### OpenCode no se encuentra
+```bash
+# Verifica que Omarchy esté instalado
+pacman -Q omarchy
 
-## Requirements
+# Reinstala OpenCode
+./omarchy-installer.sh opencode-install
+```
 
-- CachyOS (or another Arch-based distro), x86_64
-- A user with `sudo`
-- Network access to `pkgs.omarchy.org`
+## Enlaces
+
+- **Omarchy oficial**: https://omarchy.org
+- **Repositorio upstream**: https://github.com/omacom/omarchy
+- **CachyOS**: https://cachyos.org
+
+## Licencia
+
+MIT License - Ver LICENSE para más detalles
+
+## Autor
+
+Miguel-Admin
 
 ---
 
-## Resumen en español
-
-Script **no oficial** para tener el escritorio Omarchy (Hyprland + Quickshell
-+ paquetes y configs de Omarchy) sobre CachyOS u otra distro basada en Arch.
-
-Añade el repositorio de paquetes de Omarchy, confía sus claves firmadas
-(incluidas en el script), instala el meta-paquete `omarchy`, copia las configs
-de usuario a `~/.config` y **configura todo en español de España**: interfaz
-`es-MX` (la única traducción al español que trae Omarchy), locale de sesión
-`es_ES.UTF-8` (formatos de España) y teclado `es`. Si ya elegiste otro
-idioma, no se pisa.
-
-Lo importante: Omarchy depende de Limine, cuyos hooks de pacman pueden
-**reescribir el arranque (ESP/NVRAM)**. Este script desactiva esos hooks,
-restaura el hook estándar de mkinitcpio y desactiva el override de initramfs
-de Omarchy: tu kernel, tu gestor de arranque y tu orden de arranque de CachyOS
-se quedan como estaban. Tampoco toca el display manager. Es idempotente:
-vuélvelo a ejecutar tras actualizaciones mayores para re-afirmar la
-configuración segura.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Miguel-Admin/omarchy-cachyos/main/omarchy-cachyos.sh | bash
-```
-
-Después, arranca el escritorio desde una TTY con `uwsm start hyprland.desktop`
-y actualiza con `omarchy update` (el guard de Omarchy bloquea el
-`sudo pacman -Syu` directo). Omarchy oficial se instala solo desde su
-ISO: <https://omarchy.org>. Proyecto upstream: <https://github.com/omacom/omarchy>.
+**Nota**: Estos scripts son proyectos de la comunidad y no están oficialmente respaldados por Omarchy. Úsalos bajo tu propio riesgo.

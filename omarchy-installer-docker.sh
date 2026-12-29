@@ -65,6 +65,7 @@ run_mut() {
 
 # Configuración por defecto
 DRY_RUN=0
+CHANNEL="stable"
 LANGUAGE_CODE="es"
 FULL=0
 FORCE_CONFIG=0

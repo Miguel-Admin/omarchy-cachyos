@@ -69,6 +69,7 @@ CHANNEL="stable"
 LANGUAGE_CODE="es"
 FULL=0
 FORCE_CONFIG=0
+FORCE_REINSTALL=0
 DEPLOY_CONFIG=1
 ASSUME_YES=0
 RUN_MIGRATIONS=0
@@ -97,6 +98,7 @@ Opciones de instalación:
   --language <code|none>       Idioma del escritorio (por defecto: es = Español España)
   --full                       Instalar lista completa de paquetes de Omarchy
   --force-config               Sobrescribir configuraciones existentes en ~/.config
+  --force-reinstall            Reinstalación completa: fuerza --force-config, reinstala paquetes, reconfigura SDDM/auto-inicio
   --no-config                  No desplegar configuraciones de usuario
   --run-migrations             Ejecutar migraciones de Omarchy (por defecto: marcar como aplicadas)
   --yes                        No pedir confirmación
@@ -1033,7 +1035,9 @@ main_install() {
   CORE_PKGS=(omarchy xdg-user-dirs)
 
   info "Instalando el núcleo de Omarchy (meta-paquete 'omarchy': Hyprland, Quickshell, temas, settings, …)…"
-  pacman_do -S --needed --noconfirm "${CORE_PKGS[@]}"
+  local pkg_args=(-S --noconfirm)
+  (( FORCE_REINSTALL )) && pkg_args+=(--overwrite='*') || pkg_args+=(--needed)
+  pacman_do "${pkg_args[@]}" "${CORE_PKGS[@]}"
 
   if (( FULL )); then
     info "--full: instalando el resto de la lista base de paquetes de Omarchy…"
@@ -1475,16 +1479,23 @@ EOF"
   setup_omarchy_autostart() {
     info "Verificando instalación de Omarchy y configurando auto-inicio…"
 
-    # 1. Verificar que omarchy está instalado
-    if ! pacman -Qq omarchy >/dev/null 2>&1; then
+    # 1. Verificar que omarchy está instalado (salvo --force-reinstall)
+    if (( FORCE_REINSTALL == 0 )) && ! pacman -Qq omarchy >/dev/null 2>&1; then
       warn "Omarchy no está instalado — saltando configuración de auto-inicio"
       return 1
     fi
 
-    # 2. Verificar que la sesión existe
+    # 2. Verificar que la sesión existe (la copia si falta en force-reinstall)
     if [[ ! -f /usr/share/wayland-sessions/omarchy.desktop ]]; then
-      warn "Sesión Omarchy no encontrada en /usr/share/wayland-sessions — saltando"
-      return 1
+      if (( FORCE_REINSTALL )); then
+        warn "Sesión Omarchy no encontrada — intentando copiar desde paquete…"
+        run_mut "${SUDO[@]}" cp -p /usr/share/omarchy/default/wayland-sessions/omarchy.desktop \
+          /usr/share/wayland-sessions/omarchy.desktop 2>/dev/null || true
+      fi
+      if [[ ! -f /usr/share/wayland-sessions/omarchy.desktop ]]; then
+        warn "Sesión Omarchy no encontrada en /usr/share/wayland-sessions — saltando"
+        return 1
+      fi
     fi
 
     # 3. Instalar y configurar SDDM (display manager) para inicio gráfico automático
@@ -1493,9 +1504,12 @@ EOF"
       return 0
     fi
 
-    if ! pacman -Qq sddm >/dev/null 2>&1; then
+    # En force-reinstall, reinstalar SDDM para asegurar configuración limpia
+    local sddm_args=(-S --noconfirm)
+    (( FORCE_REINSTALL )) && sddm_args+=(--overwrite='*') || sddm_args+=(--needed)
+    if ! pacman -Qq sddm >/dev/null 2>&1 || (( FORCE_REINSTALL )); then
       info "Instalando SDDM (display manager)…"
-      pacman_do -S --needed --noconfirm sddm || { warn "No se pudo instalar SDDM"; return 1; }
+      pacman_do "${sddm_args[@]}" sddm || { warn "No se pudo instalar SDDM"; return 1; }
     fi
 
     # Configurar SDDM para auto-login con el usuario actual y sesión Omarchy
@@ -1750,6 +1764,7 @@ else
       --language=*)   LANGUAGE_CODE="${1#*=}"; shift ;;
       --full)         FULL=1; shift ;;
       --force-config) FORCE_CONFIG=1; shift ;;
+      --force-reinstall) FORCE_REINSTALL=1; FORCE_CONFIG=1; shift ;;
       --no-config)    DEPLOY_CONFIG=0; shift ;;
       --yes|-y)       ASSUME_YES=1; shift ;;
       --run-migrations) RUN_MIGRATIONS=1; shift ;;
@@ -1758,6 +1773,12 @@ else
       *)              die "Opción desconocida: $1 (ver --help)" ;;
     esac
   done
+
+  # --force-reinstall implica --force-config y fuerza reinstalación completa
+  if (( FORCE_REINSTALL )); then
+    FORCE_CONFIG=1
+    info "Modo --force-reinstall: se forzarán sobrescritura de configs, reinstalación de paquetes y reconfiguración completa"
+  fi
 
   CHANNEL="${CHANNEL:-stable}"
 

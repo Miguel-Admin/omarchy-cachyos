@@ -48,9 +48,9 @@ It is **idempotent**: safe to run again after a failure or to update later.
 Because of that, this is a best-effort community layer, not the supported
 Omarchy install. Omarchy upstream is at <https://github.com/omacom/omarchy>.
 
-## Companion Manager Script
+## System Manager Script
 
-The repository also includes `omarchy-cachyos-manager.sh`, a companion script
+The repository also includes `omarchy-system-manager.sh`, a system manager script
 that provides an interactive TUI menu and CLI subcommands for managing Docker,
 containers, and OpenCode. It also includes an automatic hardware resource
 manager that inspects your PC at startup and adapts settings safely.
@@ -78,15 +78,15 @@ manager that inspects your PC at startup and adapts settings safely.
 
 ```bash
 # Interactive menu
-./omarchy-cachyos-manager.sh
+./omarchy-system-manager.sh
 
 # CLI commands
-./omarchy-cachyos-manager.sh status          # Show system status
-./omarchy-cachyos-manager.sh hardware        # Show hardware profile
-./omarchy-cachyos-manager.sh docker-install  # Install Docker
-./omarchy-cachyos-manager.sh docker-start mycontainer
-./omarchy-cachyos-manager.sh opencode-install
-./omarchy-cachyos-manager.sh --dry-run status
+./omarchy-system-manager.sh status          # Show system status
+./omarchy-system-manager.sh hardware        # Show hardware profile
+./omarchy-system-manager.sh docker-install  # Install Docker
+./omarchy-system-manager.sh docker-start mycontainer
+./omarchy-system-manager.sh opencode-install
+./omarchy-system-manager.sh --dry-run status
 ```
 
 ### Requirements

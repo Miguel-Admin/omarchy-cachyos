@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# omarchy-cachyos-manager.sh — companion script for Omarchy CachyOS layer
+# omarchy-system-manager.sh — system manager for Omarchy CachyOS
 # Provides interactive TUI menu and CLI subcommands for Docker/containers and OpenCode management.
 # Also includes automatic hardware resource manager that inspects PC at startup and adapts safely.
 #
@@ -18,11 +18,11 @@
 # - --dry-run prints planned actions without touching system
 #
 # Usage examples:
-#   ./omarchy-cachyos-manager.sh status
-#   ./omarchy-cachyos-manager.sh docker-install
-#   ./omarchy-cachyos-manager.sh docker-start mycontainer
-#   ./omarchy-cachyos-manager.sh opencode-install
-#   ./omarchy-cachyos-manager.sh --dry-run status
+#   ./omarchy-system-manager.sh status
+#   ./omarchy-system-manager.sh docker-install
+#   ./omarchy-system-manager.sh docker-start mycontainer
+#   ./omarchy-system-manager.sh opencode-install
+#   ./omarchy-system-manager.sh --dry-run status
 #
 # Author: Miguel-Admin
 # Version: 1.0
@@ -737,4 +737,4 @@ done
 # If no arguments, show interactive menu
 interactive_menu
 
-# End of omarchy-cachyos-manager.sh
+# End of omarchy-system-manager.sh

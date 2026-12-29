@@ -222,6 +222,9 @@ save_hardware_profile() {
     return
   fi
   "${SUDO[@]}" mkdir -p "$(dirname "$HARDWARE_TXT")"
+  
+  # Write to temp file first, then copy with sudo
+  local temp_file=$(mktemp)
   {
     echo "CPU: ${hw_cpu_vendor} ${hw_cpu_model} (${hw_cpu_threads} hilos)"
     echo "CPU flags: ${hw_cpu_flags}"
@@ -230,7 +233,12 @@ save_hardware_profile() {
     echo "Laptop: ${hw_is_laptop}   TRIM: ${hw_trim_capable}   VM: ${hw_vm}"
     echo "Secure Boot: ${hw_secure_boot}   TLP: ${hw_tlp_active}"
     echo "Detectado: $(date -Is)"
-  } > "$HARDWARE_TXT"
+  } > "$temp_file"
+  
+  "${SUDO[@]}" cp "$temp_file" "$HARDWARE_TXT"
+  "${SUDO[@]}" chmod 644 "$HARDWARE_TXT"
+  rm -f "$temp_file"
+  
   ok "Perfil de hardware guardado en $HARDWARE_TXT"
 }
 
